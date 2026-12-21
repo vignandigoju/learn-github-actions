@@ -1,9 +1,9 @@
+import logging
 import os
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-import logging
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +75,7 @@ def weather(
         logger.error("Open-Meteo returned %s: %s", exc.response.status_code, exc.response.text)
         raise HTTPException(status_code=502, detail="Weather service unavailable") from exc
     except httpx.HTTPError as exc:
-        logger.exception("Could not reach Open-Meteo: %s", exc)
+        logger.exception("Could not reach Open-Meteo: %s")
         raise HTTPException(status_code=502, detail="Weather service unavailable") from exc
         
 
