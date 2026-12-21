@@ -3,8 +3,13 @@ import os
 import httpx
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+import logging
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Learn GitHub Actions API")
+
+VERIFY_SSL = False
 
 # Comma-separated list of frontend URLs allowed to call this API.
 allowed_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173").split(",")
@@ -44,6 +49,7 @@ def get_item(item_id: int) -> dict:
 
 def fetch_current_weather(latitude: float, longitude: float) -> dict:
     """Call the free Open-Meteo API (no key needed). Tests replace this function."""
+    # inside fetch_current_weather
     response = httpx.get(
         OPEN_METEO_URL,
         params={
@@ -52,6 +58,7 @@ def fetch_current_weather(latitude: float, longitude: float) -> dict:
             "current": "temperature_2m,wind_speed_10m",
         },
         timeout=10,
+        verify=VERIFY_SSL,
     )
     response.raise_for_status()
     return response.json()
@@ -64,8 +71,13 @@ def weather(
 ) -> dict:
     try:
         data = fetch_current_weather(lat, lon)
-    except httpx.HTTPError:
-        raise HTTPException(status_code=502, detail="Weather service unavailable")
+    except httpx.HTTPStatusError as exc:
+        logger.error("Open-Meteo returned %s: %s", exc.response.status_code, exc.response.text)
+        raise HTTPException(status_code=502, detail="Weather service unavailable") from exc
+    except httpx.HTTPError as exc:
+        logger.exception("Could not reach Open-Meteo: %s", exc)
+        raise HTTPException(status_code=502, detail="Weather service unavailable") from exc
+        
 
     current = data.get("current", {})
     return {
