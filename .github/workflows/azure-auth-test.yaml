@@ -1,0 +1,47 @@
+name: Azure Authentication Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  authenticate:
+    name: Test Azure OIDC Authentication
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - name: Login to Azure
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Verify Azure authentication
+        run: az account show --output table
+
+      - name: Verify resource group access
+        run: |
+          az group show \
+            --name rg-learn-actions \
+            --output table
+
+      - name: List accessible resources
+        run: |
+          az resource list \
+            --resource-group rg-learn-actions \
+            --output table
+
+      - name: Generate workflow summary
+        run: |
+          echo "## Azure Authentication Test" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Check | Status |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| OIDC Authentication | Passed |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Azure Subscription Access | Passed |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Resource Group Access | Passed |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Resource Listing | Passed |" >> "$GITHUB_STEP_SUMMARY"
