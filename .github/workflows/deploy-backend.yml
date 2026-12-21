@@ -1,0 +1,245 @@
+
+name: Deploy Backend to Azure
+
+on:
+  workflow_dispatch:
+    inputs:
+      coverage_min:
+        description: Minimum backend test coverage percentage
+        required: true
+        default: 80
+        type: number
+
+permissions:
+  contents: read
+
+concurrency:
+  group: azure-backend-production
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Test Backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    defaults:
+      run:
+        working-directory: backend
+
+    env:
+      WEATHER_VERIFY_SSL: "true"
+      COVERAGE_MIN: ${{ inputs.coverage_min }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Validate coverage threshold
+        run: |
+          python - <<'PY'
+          import os
+
+          threshold = float(os.environ["COVERAGE_MIN"])
+
+          if not 0 <= threshold <= 100:
+              raise SystemExit("Coverage must be between 0 and 100.")
+          PY
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install ruff pytest pytest-cov
+          python -m pip check
+
+      - name: Run lint checks
+        run: python -m ruff check .
+
+      - name: Run tests with coverage
+        run: |
+          python -m pytest -v \
+            --cov=app \
+            --cov-report=term-missing \
+            --cov-report=xml \
+            --cov-fail-under="$COVERAGE_MIN"
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-deployment-coverage
+          path: backend/coverage.xml
+          if-no-files-found: warn
+          retention-days: 7
+
+  deploy:
+    name: Deploy Backend
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+
+    permissions:
+      contents: read
+      id-token: write
+
+    env:
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      WEBAPP_NAME: ${{ vars.AZURE_WEBAPP_NAME }}
+      BACKEND_URL: ${{ vars.BACKEND_URL }}
+      STARTUP_COMMAND: ${{ vars.BACKEND_STARTUP_COMMAND }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate deployment configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          for variable in RESOURCE_GROUP WEBAPP_NAME BACKEND_URL STARTUP_COMMAND; do
+            if [[ -z "${!variable}" ]]; then
+              echo "::error::Missing configuration: $variable"
+              exit 1
+            fi
+          done
+
+      - name: Create deployment package
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p deployment
+
+          cp -r backend/app deployment/
+          cp backend/requirements.txt deployment/
+
+          find deployment -type d -name "__pycache__" \
+            -prune -exec rm -rf {} +
+
+          cd deployment
+          zip -r ../backend-deployment.zip .
+
+      - name: Login to Azure using OIDC
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Verify Azure Web App
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          az webapp show \
+            --name "$WEBAPP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --query "{Name:name,State:state,SKU:sku,HTTPS:httpsOnly}" \
+            --output table
+
+          SKU=$(az webapp show \
+            --name "$WEBAPP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --query sku \
+            --output tsv)
+
+          if [[ "${SKU,,}" != "free" && "${SKU^^}" != "F1" ]]; then
+            echo "::error::Expected F1 Free pricing tier."
+            exit 1
+          fi
+
+          STATE=$(az webapp show \
+            --name "$WEBAPP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --query state \
+            --output tsv)
+
+          if [[ "$STATE" != "Running" ]]; then
+            echo "::error::Web App is not running: $STATE"
+            exit 1
+          fi
+
+      - name: Deploy application to Azure
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ vars.AZURE_WEBAPP_NAME }}
+          package: backend-deployment.zip
+
+      - name: Configure application startup
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          CURRENT_STARTUP=$(az webapp config show \
+            --name "$WEBAPP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --query appCommandLine \
+            --output tsv)
+
+          if [[ "$CURRENT_STARTUP" != "$STARTUP_COMMAND" ]]; then
+            az webapp config set \
+              --name "$WEBAPP_NAME" \
+              --resource-group "$RESOURCE_GROUP" \
+              --startup-file "$STARTUP_COMMAND" \
+              --output none
+          else
+            echo "Startup command is already configured."
+          fi
+
+      - name: Verify backend health
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          for attempt in $(seq 1 20); do
+            echo "Health check attempt $attempt of 20"
+
+            if RESPONSE=$(curl --fail --silent --show-error \
+              --connect-timeout 10 \
+              --max-time 20 \
+              "${BACKEND_URL%/}/health"); then
+
+              if jq -e '.status == "ok"' <<< "$RESPONSE" > /dev/null; then
+                echo "Backend is healthy."
+                echo "$RESPONSE"
+                exit 0
+              fi
+            fi
+
+            if [[ "$attempt" -lt 20 ]]; then
+              sleep 15
+            fi
+          done
+
+          echo "::error::Backend health verification failed."
+          exit 1
+
+      - name: Generate deployment summary
+        if: always()
+        shell: bash
+        env:
+          DEPLOY_STATUS: ${{ job.status }}
+        run: |
+          {
+            echo "## Backend Deployment Summary"
+            echo ""
+            echo "| Property | Value |"
+            echo "|---|---|"
+            echo "| Resource Group | $RESOURCE_GROUP |"
+            echo "| Web App | $WEBAPP_NAME |"
+            echo "| Backend URL | $BACKEND_URL |"
+            echo "| API Documentation | ${BACKEND_URL%/}/docs |"
+            echo "| Health Endpoint | ${BACKEND_URL%/}/health |"
+            echo "| Commit | $GITHUB_SHA |"
+            echo "| Deployment Status | $DEPLOY_STATUS |"
+          } >> "$GITHUB_STEP_SUMMARY"
