@@ -9,7 +9,7 @@ logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Learning GitHub Actions")
 
-VERIFY_SSL = False
+VERIFY_SSL = os.getenv("WEATHER_VERIFY_SSL", "true").strip().lower() != "false"
 
 # Comma-separated list of frontend URLs allowed to call this API.
 allowed_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173").split(",")
