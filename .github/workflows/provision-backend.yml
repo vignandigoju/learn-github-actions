@@ -92,13 +92,18 @@ jobs:
           IS_LINUX=$(az appservice plan show \
             --name "$PLAN_NAME" \
             --resource-group "$RESOURCE_GROUP" \
-            --query reserved \
-            --output tsv)
+            --query "not_null(reserved, properties.reserved)" \
+            --output tsv)  
 
-          if [ "$ACTUAL_SKU" != "F1" ] || [ "$IS_LINUX" != "true" ]; then
-            echo "::error::Existing plan must be Linux F1."
+          echo "Actual SKU: $ACTUAL_SKU"
+          echo "Is Linux: $IS_LINUX"  
+
+          if [ "${ACTUAL_SKU^^}" != "F1" ] || [ "${IS_LINUX,,}" != "true" ]; then
+            echo "::error::Expected Linux F1 plan, found SKU=$ACTUAL_SKU, Linux=$IS_LINUX"
             exit 1
-          fi
+          fi  
+
+          echo "Linux F1 App Service Plan validation passed."
 
       - name: Create or validate Web App
         run: |
@@ -131,7 +136,7 @@ jobs:
           ACTUAL_PLAN=$(az webapp show \
             --name "$WEBAPP_NAME" \
             --resource-group "$RESOURCE_GROUP" \
-            --query serverFarmId \
+            --query "not_null(serverFarmId, properties.serverFarmId)" \
             --output tsv)
 
           if [ "${EXPECTED_PLAN,,}" != "${ACTUAL_PLAN,,}" ]; then
