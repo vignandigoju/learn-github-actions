@@ -1,0 +1,439 @@
+{
+  "info": {
+    "name": "Learn GitHub Actions - Backend API",
+    "description": "Production API regression tests for FastAPI on Azure App Service. Weather tests depend on Open-Meteo availability.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "https://vignan-learn-actions-api.azurewebsites.net",
+      "type": "string"
+    },
+    {
+      "key": "item_id",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "invalid_item_id",
+      "value": "999",
+      "type": "string"
+    },
+    {
+      "key": "latitude",
+      "value": "17.3850",
+      "type": "string"
+    },
+    {
+      "key": "longitude",
+      "value": "78.4867",
+      "type": "string"
+    },
+    {
+      "key": "frontend_origin",
+      "value": "https://vignandigoju.github.io",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "01 - Health Check",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "",
+              "pm.test(\"Backend is healthy\", function () {",
+              "    pm.expect(pm.response.json().status).to.eql(\"ok\");",
+              "});",
+              ""
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/health",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "health"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "02 - Get All Items",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "",
+              "pm.test(\"Response contains an array of items\", function () {",
+              "    const data = pm.response.json(); pm.expect(data).to.be.an(\"array\"); pm.expect(data.length).to.be.greaterThan(0);",
+              "});",
+              "",
+              "pm.test(\"Items contain required properties\", function () {",
+              "    pm.response.json().forEach(item => { pm.expect(item.id).to.be.a(\"number\"); pm.expect(item.name).to.be.a(\"string\"); pm.expect(item.done).to.be.a(\"boolean\"); });",
+              "});",
+              ""
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/items",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "items"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "03 - Get Item By ID",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "",
+              "pm.test(\"Correct item returned\", function () {",
+              "    pm.expect(pm.response.json().id).to.eql(Number(pm.variables.get(\"item_id\")));",
+              "});",
+              ""
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/items/{{item_id}}",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "items",
+            "{{item_id}}"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "04 - Invalid Item ID",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 404\", function () {",
+              "    pm.response.to.have.status(404);",
+              "});",
+              "",
+              "pm.test(\"Correct error message returned\", function () {",
+              "    pm.expect(pm.response.json().detail).to.eql(\"Item not found\");",
+              "});",
+              ""
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/items/{{invalid_item_id}}",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "items",
+            "{{invalid_item_id}}"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "05 - Get Weather",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "",
+              "pm.test(\"Weather response contains required fields\", function () {",
+              "    const data = pm.response.json(); [\"latitude\", \"longitude\", \"temperature_c\", \"wind_speed_kmh\"].forEach(key => pm.expect(data[key]).to.be.a(\"number\")); pm.expect(data.time).to.be.a(\"string\");",
+              "});",
+              "",
+              "pm.test(\"Correct location returned\", function () {",
+              "    const data = pm.response.json(); pm.expect(data.latitude).to.eql(Number(pm.variables.get(\"latitude\"))); pm.expect(data.longitude).to.eql(Number(pm.variables.get(\"longitude\")));",
+              "});",
+              ""
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/weather?lat={{latitude}}&lon={{longitude}}",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "weather"
+          ],
+          "query": [
+            {
+              "key": "lat",
+              "value": "{{latitude}}"
+            },
+            {
+              "key": "lon",
+              "value": "{{longitude}}"
+            }
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "06 - Invalid Weather Parameters",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 422\", function () {",
+              "    pm.response.to.have.status(422);",
+              "});",
+              "",
+              "pm.test(\"Validation errors returned\", function () {",
+              "    const data = pm.response.json(); pm.expect(data.detail).to.be.an(\"array\"); pm.expect(data.detail.length).to.be.greaterThan(0);",
+              "});",
+              ""
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/weather?lat=100&lon=200",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "weather"
+          ],
+          "query": [
+            {
+              "key": "lat",
+              "value": "100"
+            },
+            {
+              "key": "lon",
+              "value": "200"
+            }
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "07 - Unsupported Method",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 405\", function () {",
+              "    pm.response.to.have.status(405);",
+              "});",
+              "",
+              "pm.test(\"Correct error message returned\", function () {",
+              "    pm.expect(pm.response.json().detail).to.eql(\"Method Not Allowed\");",
+              "});",
+              ""
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/items",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "items"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "08 - Allowed CORS Origin",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "",
+              "pm.test(\"Frontend origin is allowed\", function () {",
+              "    pm.expect(pm.response.headers.get(\"Access-Control-Allow-Origin\")).to.eql(pm.variables.get(\"frontend_origin\"));",
+              "});",
+              ""
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Origin",
+            "value": "{{frontend_origin}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/items",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "items"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "09 - Unapproved CORS Origin",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "",
+              "pm.test(\"Unapproved origin has no CORS permission\", function () {",
+              "    pm.expect(pm.response.headers.has(\"Access-Control-Allow-Origin\")).to.be.false;",
+              "});",
+              ""
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Origin",
+            "value": "https://example.com"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/items",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "items"
+          ]
+        }
+      },
+      "response": []
+    }
+  ]
+}
