@@ -58,3 +58,31 @@ def test_weather_upstream_failure(monkeypatch):
 def test_weather_rejects_bad_latitude():
     response = client.get("/weather", params={"lat": 500})
     assert response.status_code == 422
+
+
+# The two tests below fake httpx.get itself, so the code inside
+# fetch_current_weather also runs (and counts towards coverage).
+
+def test_fetch_current_weather_parses_response(monkeypatch):
+    def fake_get(url, **kwargs):
+        assert kwargs["params"]["latitude"] == 10
+        return httpx.Response(
+            200,
+            json={"current": {"temperature_2m": 18.0, "wind_speed_10m": 5.0}},
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(main.httpx, "get", fake_get)
+
+    data = main.fetch_current_weather(10, 20)
+    assert data["current"]["temperature_2m"] == 18.0
+
+
+def test_weather_upstream_bad_status(monkeypatch):
+    def fake_get(url, **kwargs):
+        return httpx.Response(500, text="server error", request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(main.httpx, "get", fake_get)
+
+    response = client.get("/weather")
+    assert response.status_code == 502
