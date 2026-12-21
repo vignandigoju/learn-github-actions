@@ -133,25 +133,71 @@ jobs:
             --query id \
             --output tsv)
 
+          
+      - name: Create or validate Web App
+        run: |
+          set -euo pipefail
+
+          APP_COUNT=$(az webapp list \
+            --resource-group "$RESOURCE_GROUP" \
+            --query "[?name=='$WEBAPP_NAME'] | length(@)" \
+            --output tsv)
+
+          if [ "$APP_COUNT" = "0" ]; then
+            echo "Creating Azure Web App."
+
+            az webapp create \
+              --name "$WEBAPP_NAME" \
+              --resource-group "$RESOURCE_GROUP" \
+              --plan "$PLAN_NAME" \
+              --runtime "$PYTHON_RUNTIME" \
+              --output none
+          else
+            echo "Web App already exists."
+          fi
+
+          EXPECTED_PLAN=$(az appservice plan show \
+            --name "$PLAN_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --query id \
+            --output tsv)
+
           ACTUAL_PLAN=$(az webapp show \
             --name "$WEBAPP_NAME" \
             --resource-group "$RESOURCE_GROUP" \
-            --query "not_null(serverFarmId, properties.serverFarmId)" \
+            --query "not_null(appServicePlanId, serverFarmId, properties.appServicePlanId, properties.serverFarmId)" \
             --output tsv)
+
+          echo "Expected App Service Plan: $EXPECTED_PLAN"
+          echo "Actual App Service Plan: $ACTUAL_PLAN"
+
+          if [ -z "$EXPECTED_PLAN" ] || [ -z "$ACTUAL_PLAN" ]; then
+            echo "::error::Unable to retrieve App Service Plan ID."
+            exit 1
+          fi
 
           if [ "${EXPECTED_PLAN,,}" != "${ACTUAL_PLAN,,}" ]; then
             echo "::error::Web App is attached to an unexpected plan."
             exit 1
           fi
 
+          echo "Web App plan validation passed."
+
+
+      
       - name: Configure application startup
         run: |
+          set -euo pipefail
+
+          LINUX_FX_VERSION="${PYTHON_RUNTIME/:/|}"
+
           az webapp config set \
             --name "$WEBAPP_NAME" \
             --resource-group "$RESOURCE_GROUP" \
-            --linux-fx-version "$PYTHON_RUNTIME" \
-            --startup-file "gunicorn --bind 0.0.0.0:8000 --workers 1 --worker-class uvicorn_worker.UvicornWorker app.main:app"  \
+            --linux-fx-version "$LINUX_FX_VERSION" \
+            --startup-file "gunicorn --bind 0.0.0.0:8000 --workers 1 --worker-class uvicorn_worker.UvicornWorker app.main:app" \
             --output none
+
 
       - name: Configure application settings
         run: |
