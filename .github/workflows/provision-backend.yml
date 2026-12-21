@@ -195,7 +195,6 @@ jobs:
             --name "$WEBAPP_NAME" \
             --resource-group "$RESOURCE_GROUP" \
             --linux-fx-version "$LINUX_FX_VERSION" \
-            --startup-file "gunicorn --bind 0.0.0.0:8000 --workers 1 --worker-class uvicorn_worker.UvicornWorker app.main:app" \
             --output none
 
 
