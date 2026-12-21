@@ -73,7 +73,7 @@ jobs:
 
       - name: Upload coverage report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backend-deployment-coverage
           path: backend/coverage.xml
@@ -306,7 +306,7 @@ jobs:
 
       - name: Upload Newman test reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backend-api-regression-reports
           path: reports/newman/
