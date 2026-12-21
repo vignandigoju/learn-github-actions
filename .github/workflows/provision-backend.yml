@@ -1,0 +1,189 @@
+
+name: Provision Azure Backend
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: azure-backend-production
+  cancel-in-progress: false
+
+jobs:
+  provision:
+    name: Provision Azure Infrastructure
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 20
+
+    env:
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      LOCATION: ${{ vars.AZURE_LOCATION }}
+      PLAN_NAME: ${{ vars.AZURE_APP_SERVICE_PLAN }}
+      WEBAPP_NAME: ${{ vars.AZURE_WEBAPP_NAME }}
+      SKU: ${{ vars.AZURE_APP_SERVICE_SKU }}
+      PYTHON_RUNTIME: ${{ vars.AZURE_PYTHON_RUNTIME }}
+      FRONTEND_ORIGIN: ${{ vars.FRONTEND_ORIGIN }}
+
+    steps:
+      - name: Validate configuration
+        run: |
+          set -euo pipefail
+
+          for variable in RESOURCE_GROUP LOCATION PLAN_NAME WEBAPP_NAME SKU PYTHON_RUNTIME FRONTEND_ORIGIN; do
+            if [ -z "${!variable}" ]; then
+              echo "::error::Missing configuration: $variable"
+              exit 1
+            fi
+          done
+
+          if [ "$SKU" != "F1" ]; then
+            echo "::error::Only the free F1 tier is allowed."
+            exit 1
+          fi
+
+          echo "Configuration validation passed."
+
+      - name: Login to Azure
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Verify resource group
+        run: |
+          az group show \
+            --name "$RESOURCE_GROUP" \
+            --output table
+
+      - name: Create or validate App Service Plan
+        run: |
+          set -euo pipefail
+
+          PLAN_COUNT=$(az appservice plan list \
+            --resource-group "$RESOURCE_GROUP" \
+            --query "[?name=='$PLAN_NAME'] | length(@)" \
+            --output tsv)
+
+          if [ "$PLAN_COUNT" = "0" ]; then
+            echo "Creating free Linux App Service Plan."
+
+            az appservice plan create \
+              --name "$PLAN_NAME" \
+              --resource-group "$RESOURCE_GROUP" \
+              --location "$LOCATION" \
+              --is-linux \
+              --sku "$SKU" \
+              --output none
+          else
+            echo "App Service Plan already exists."
+          fi
+
+          ACTUAL_SKU=$(az appservice plan show \
+            --name "$PLAN_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --query sku.name \
+            --output tsv)
+
+          IS_LINUX=$(az appservice plan show \
+            --name "$PLAN_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --query reserved \
+            --output tsv)
+
+          if [ "$ACTUAL_SKU" != "F1" ] || [ "$IS_LINUX" != "true" ]; then
+            echo "::error::Existing plan must be Linux F1."
+            exit 1
+          fi
+
+      - name: Create or validate Web App
+        run: |
+          set -euo pipefail
+
+          APP_COUNT=$(az webapp list \
+            --resource-group "$RESOURCE_GROUP" \
+            --query "[?name=='$WEBAPP_NAME'] | length(@)" \
+            --output tsv)
+
+          if [ "$APP_COUNT" = "0" ]; then
+            echo "Creating Azure Web App."
+
+            az webapp create \
+              --name "$WEBAPP_NAME" \
+              --resource-group "$RESOURCE_GROUP" \
+              --plan "$PLAN_NAME" \
+              --runtime "$PYTHON_RUNTIME" \
+              --output none
+          else
+            echo "Web App already exists."
+          fi
+
+          EXPECTED_PLAN=$(az appservice plan show \
+            --name "$PLAN_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --query id \
+            --output tsv)
+
+          ACTUAL_PLAN=$(az webapp show \
+            --name "$WEBAPP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --query serverFarmId \
+            --output tsv)
+
+          if [ "${EXPECTED_PLAN,,}" != "${ACTUAL_PLAN,,}" ]; then
+            echo "::error::Web App is attached to an unexpected plan."
+            exit 1
+          fi
+
+      - name: Configure application startup
+        run: |
+          az webapp config set \
+            --name "$WEBAPP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --linux-fx-version "$PYTHON_RUNTIME" \
+            --startup-file "gunicorn --bind 0.0.0.0:8000 --workers 1 --worker-class uvicorn_worker.UvicornWorker app.main:app"  \
+            --output none
+
+      - name: Configure application settings
+        run: |
+          az webapp config appsettings set \
+            --name "$WEBAPP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --settings \
+              SCM_DO_BUILD_DURING_DEPLOYMENT=true \
+              ALLOWED_ORIGINS="$FRONTEND_ORIGIN" \
+              WEATHER_VERIFY_SSL=true \
+            --output none
+
+      - name: Enable HTTPS only
+        run: |
+          az webapp update \
+            --name "$WEBAPP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --https-only true \
+            --output none
+
+      - name: Generate infrastructure summary
+        run: |
+          HOSTNAME=$(az webapp show \
+            --name "$WEBAPP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --query defaultHostName \
+            --output tsv)
+
+          echo "## Azure Infrastructure Provisioning" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Resource | Configuration |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Resource Group | $RESOURCE_GROUP |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Region (requested) | $LOCATION |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| App Service Plan | $PLAN_NAME |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Web App | $WEBAPP_NAME |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Pricing Tier | $SKU |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Python Runtime | $PYTHON_RUNTIME |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| HTTPS Only | Enabled |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Backend URL | https://$HOSTNAME |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Provisioning | Successful |" >> "$GITHUB_STEP_SUMMARY"
