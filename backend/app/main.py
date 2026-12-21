@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="Learn GitHub Actions API")
+app = FastAPI(title="Learning GitHub Actions")
 
 VERIFY_SSL = False
 
