@@ -1,0 +1,43 @@
+name: Weather snapshot
+
+on:
+  schedule:
+    - cron: "30 3 * * *"     # every day at 03:30 UTC
+  workflow_dispatch:         # "Run workflow" button, with a small form
+    inputs:
+      latitude:
+        description: "Latitude"
+        default: "52.52"
+      longitude:
+        description: "Longitude"
+        default: "13.41"
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    env:
+      # Scheduled runs have no inputs, so fall back to the defaults
+      LAT: ${{ inputs.latitude || '52.52' }}
+      LON: ${{ inputs.longitude || '13.41' }}
+    steps:
+      - name: Call the Open-Meteo API
+        run: |
+          curl --fail --silent --show-error \
+            "https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&current=temperature_2m,wind_speed_10m" \
+            -o weather.json
+          jq . weather.json
+
+      - name: Write a summary on the run page
+        run: |
+          {
+            echo "### Weather snapshot"
+            echo "Location: ${LAT}, ${LON}"
+            echo "Temperature: $(jq '.current.temperature_2m' weather.json) °C"
+            echo "Wind: $(jq '.current.wind_speed_10m' weather.json) km/h"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save the raw response
+        uses: actions/upload-artifact@v7
+        with:
+          name: weather-${{ github.run_number }}
+          path: weather.json
