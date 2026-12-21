@@ -16,3 +16,5 @@ dist/
 # Output of the scheduled job when run locally
 weather.json
 federated-credential.json
+# Generated Newman test reports
+/reports/newman/
